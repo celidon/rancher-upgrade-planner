@@ -19,6 +19,12 @@ A fast, standalone CLI tool that generates actionable, sequential upgrade plans 
 
 ---
 
+#NOTE
+
+The bash script version of the tool is reliant on https://github.com/celidon/get-comp
+
+---
+
 ## Installation
 
 ### Download Pre-Built Binary
