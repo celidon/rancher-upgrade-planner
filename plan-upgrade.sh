@@ -11,7 +11,7 @@ NODE_OS=""
 WINDOW_RAW="48h"
 MAINT_START=""
 WEEKENDS_ONLY=false
-GET_COMP_BIN="./get-comp"
+GET_COMP_BIN="../get-comp/get-comp"
 JSON_OUT=false
 
 HARVESTER_MATRIX_URL="https://www.suse.com/suse-harvester/support-matrix/all-supported-versions/"
@@ -36,7 +36,7 @@ Options:
   -w, --window DURATION               Testing window between steps: 24h to 168h / 1w (default: 48h)
   -s, --start "YYYY-MM-DD HH:MM"      Optional expected start of maintenance window (defaults to relative +0h, +48h, ...)
       --weekends                      Schedule upgrade steps only on weekends (Sat/Sun)
-      --bin PATH                      Path to compiled get-comp binary (default: ./get-comp)
+      --bin PATH                      Path to compiled get-comp binary (default: ../get-comp/get-comp)
       --json                          Output plan as JSON instead of formatted text
   -h, --help                          Show this help
 EOF
@@ -277,9 +277,20 @@ evaluate_os() {
     return
   fi
 
+  local lower_input="${os_input,,}"
+  # Split input into leading OS name (before first digit) and version part
+  local os_name_query="" ver_part=""
+  if [[ "$lower_input" =~ ^([^0-9]+)[[:space:]]*([0-9].*)$ ]]; then
+    os_name_query=$(echo "${BASH_REMATCH[1]}" | xargs)
+    ver_part=$(echo "${BASH_REMATCH[2]}" | xargs)
+  else
+    os_name_query=$(echo "$lower_input" | xargs)
+  fi
+
   local matched_family=""
   while IFS= read -r family; do
-    if [[ "${os_input,,}" == *"${family,,}"* ]]; then
+    local lf="${family,,}"
+    if [[ ( -n "$os_name_query" && "$lf" == *"$os_name_query"* ) || "$lower_input" == *"$lf"* ]]; then
       matched_family="$family"
       break
     fi
@@ -294,17 +305,18 @@ evaluate_os() {
 
   local supported_list
   supported_list=$(jq -r --arg f "$matched_family" '.[-1].os[$f] | join(", ")' "$HOPS_FILE")
-  local ver_part
-  ver_part=$(printf '%s\n' "$os_input" | sed -E "s/${matched_family}//I" | xargs)
 
   if [[ -z "$ver_part" ]]; then
     echo "[CHECK_MINOR] Family '$matched_family' is supported on versions: $supported_list"
     return
   fi
 
+  local norm_ver="${ver_part//-/ }"
   while IFS= read -r sv; do
-    if [[ "${sv,,}" == *"${ver_part,,}"* || "${ver_part,,}" == *"${sv,,}"* ]]; then
-      echo "[OK] '$os_input' is supported (matches $matched_family $sv)"
+    local norm_sv="${sv,,}"
+    norm_sv="${norm_sv//-/ }"
+    if [[ "$norm_sv" == "$norm_ver" || "$norm_sv" == *"$norm_ver"* || "$norm_ver" == *"$norm_sv"* ]]; then
+      echo "[OK] '$os_input' is supported (matches $matched_family: $sv)"
       return
     fi
   done < <(jq -r --arg f "$matched_family" '.[-1].os[$f][]' "$HOPS_FILE")

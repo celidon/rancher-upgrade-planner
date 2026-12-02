@@ -626,8 +626,10 @@ func snapToWeekend(t time.Time, hour, min int) time.Time {
 	return time.Date(sat.Year(), sat.Month(), sat.Day(), hour, min, 0, 0, t.Location())
 }
 
+var osTokenRe = regexp.MustCompile(`[a-z0-9.]+`)
 func evaluateOS(osInput string, osMap map[string][]string) string {
-	if strings.TrimSpace(osInput) == "" {
+	trimmed := strings.TrimSpace(osInput)
+	if trimmed == "" {
 		return "Not provided (pass --os 'SLES 15 SP6' to check OS compatibility)"
 	}
 	if len(osMap) == 0 {
@@ -640,10 +642,32 @@ func evaluateOS(osInput string, osMap map[string][]string) string {
 	}
 	sort.Strings(families)
 
-	lowerInput := strings.ToLower(osInput)
+	lowerInput := strings.ToLower(trimmed)
+	inputTokens := osTokenRe.FindAllString(lowerInput, -1)
+
+	// Extract the leading OS name/distro tokens before the version number (e.g., "rhel" from "RHEL 8.10", "sles" from "SLES 15 SP5", "sle micro" from "SLE Micro 6.1")
+	var nameTokens []string
+	var verTokens []string
+	foundDigit := false
+	for _, tok := range inputTokens {
+		if !foundDigit && len(tok) > 0 && tok[0] >= '0' && tok[0] <= '9' {
+			foundDigit = true
+		}
+		if foundDigit {
+			verTokens = append(verTokens, tok)
+		} else {
+			nameTokens = append(nameTokens, tok)
+		}
+	}
+
+	osNameQuery := strings.Join(nameTokens, " ")
+	verPart := strings.Join(verTokens, " ")
+
 	matchedFamily := ""
 	for _, f := range families {
-		if strings.Contains(lowerInput, strings.ToLower(f)) {
+		lf := strings.ToLower(f)
+		// Match either direction: user typed "RHEL" inside "RHEL Oracle Linux...", or full family name
+		if (osNameQuery != "" && strings.Contains(lf, osNameQuery)) || strings.Contains(lowerInput, lf) {
 			matchedFamily = f
 			break
 		}
@@ -654,26 +678,25 @@ func evaluateOS(osInput string, osMap map[string][]string) string {
 		for _, f := range families {
 			avail = append(avail, fmt.Sprintf("%s (%s)", f, strings.Join(osMap[f], "/")))
 		}
-		return fmt.Sprintf("[UPGRADE_NEEDED] OS %q is not in the target matrix. Supported: %s", osInput, strings.Join(avail, ", "))
+		return fmt.Sprintf("[UPGRADE_NEEDED] OS %q is not in the target matrix. Supported: %s", trimmed, strings.Join(avail, ", "))
 	}
 
 	supportedList := strings.Join(osMap[matchedFamily], ", ")
-	reFamily := regexp.MustCompile("(?i)" + regexp.QuoteMeta(matchedFamily))
-	verPart := strings.TrimSpace(reFamily.ReplaceAllString(osInput, ""))
-
 	if verPart == "" {
 		return fmt.Sprintf("[CHECK_MINOR] Family %q is supported on versions: %s", matchedFamily, supportedList)
 	}
 
+	// Normalize whitespace/hyphens for flexible version matching (e.g., "15 SP7" vs "15-SP7")
+	normVer := strings.NewReplacer("-", " ", "_", " ").Replace(verPart)
 	for _, sv := range osMap[matchedFamily] {
-		if strings.Contains(strings.ToLower(sv), strings.ToLower(verPart)) ||
-			strings.Contains(strings.ToLower(verPart), strings.ToLower(sv)) {
-			return fmt.Sprintf("[OK] %q is supported (matches %s %s)", osInput, matchedFamily, sv)
+		normSV := strings.NewReplacer("-", " ", "_", " ").Replace(strings.ToLower(strings.TrimSpace(sv)))
+		if normSV == normVer || strings.Contains(normSV, normVer) || strings.Contains(normVer, normSV) {
+			return fmt.Sprintf("[OK] %q is supported (matches %s: %s)", trimmed, matchedFamily, sv)
 		}
 	}
 
 	return fmt.Sprintf("[UPGRADE_NEEDED] OS UPGRADE REQUIRED: %q is NOT supported on target Rancher. Supported %s versions: %s",
-		osInput, matchedFamily, supportedList)
+		trimmed, matchedFamily, supportedList)
 }
 
 // ---------------------------------------------------------------------------
