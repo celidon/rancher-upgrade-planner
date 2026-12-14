@@ -50,6 +50,7 @@ type PlanSummary struct {
 	TargetBackupOperator   string `json:"target_backup_operator"`
 	TargetLonghornVersions string `json:"target_longhorn_versions"`
 	OSCheck                string `json:"os_check"`
+	PreUpgradeWarnings		 []string `json:"pre_upgrade_warnings"`
 	RancherSupportMatrix   string `json:"rancher_support_matrix"`
 	HarvesterSupportMatrix string `json:"harvester_support_matrix"`
 }
@@ -966,8 +967,6 @@ func main() {
 			fmt.Sprintf("%d hours soak/validation before next maintenance window", windowHours),
 			bkpAction,
 			"Wait for downstream cattle-cluster-agent and fleet-agent pods to finish updating and return to Active state.",
-			fmt.Sprintf("Verify Longhorn compatibility (Rancher %s supports Longhorn %s) in the official SUSE Rancher Support Matrix (%s).", nextHop.Version, nextHop.Longhorn, nextHop.SourceURL),
-			fmt.Sprintf("If running on Harvester, verify Harvester compatibility with Rancher %s in the official SUSE Harvester Support Matrix (%s).", nextHop.Version, harvesterMatrixURL),
 		)
 	}
 
@@ -1037,6 +1036,11 @@ func main() {
 		steps = []UpgradeStep{}
 	}
 
+	preUpgradeWarnings := []string{
+		fmt.Sprintf("Longhorn: Verify compatibility across your upgrade path (Rancher %s supports Longhorn %s) in the official SUSE Rancher Support Matrix (%s).", lastHop.Version, lastHop.Longhorn, lastHop.SourceURL),
+		fmt.Sprintf("Harvester: If running on or managing Harvester clusters, verify CSI/CCM driver and Rancher compatibility in the official SUSE Harvester Support Matrix (%s).", harvesterMatrixURL),
+	}
+
 	plan := UpgradePlan{
 		Summary: PlanSummary{
 			CurrentRancher:         firstHop.Version,
@@ -1060,6 +1064,8 @@ func main() {
 		},
 		Steps: steps,
 	}
+
+
 
 	if jsonOut {
 		enc := json.NewEncoder(os.Stdout)
@@ -1090,12 +1096,15 @@ func main() {
 	fmt.Printf("Rancher Support Matrix   : %s\n", lastHop.SourceURL)
 	fmt.Printf("Harvester Support Matrix : %s\n", harvesterMatrixURL)
 	fmt.Println("------------------------------------------------------------------------")
-
+	fmt.Println("PRE-UPGRADE WARNINGS:")
+  for _, w := range preUpgradeWarnings {
+  	fmt.Printf("  ! %s\n", w)
+  }
+  fmt.Println("------------------------------------------------------------------------")
 	if len(steps) == 0 {
 		fmt.Println("\nNo upgrades required — your current Rancher, local Kubernetes, and downstream Kubernetes versions are already at target.")
 		return
 	}
-
 	for _, st := range steps {
 		fmt.Printf("\nStep %d [%s]: %s\n", st.Step, st.Schedule, st.Action)
 		for _, chk := range st.PreChecksAndBackups {
